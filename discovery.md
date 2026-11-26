@@ -68,6 +68,22 @@ Rough grouping, not a priority order.
 - [x] ~~Grayscale~~ 4-bit, 16 levels (Decided 2026-11-15)
 - [ ] Grayscale drive method: e.g. bit-plane (binary code) modulation, with each of the 4 planes shown for a time weighted by its bit. Main cost is refresh rate: scan fast enough that dim pixels don't flicker. PIO at up to 150 MHz should handle it easily
 - [ ] Brightness curve: LED perceived brightness is non-linear, so the 16 levels may need gamma correction
+- [ ] **Column driver chip (constant-current sink shift register).** Research notes so far, nothing decided:
+  - **FM6047 (Fuman): leaning against.** Built for large HUB75-style scan panels (1–64 scan, ghosting fixes, CLK doubling), which is more than we need. The datasheet is Chinese-only and the family has a reputation for poor docs/support. Max current drops to ~24 mA at VDD = 3.3 V.
+  - **TLC5917IN (TI, DIP-16): candidate for the hand-built prototype.** 8 channels, so 16 columns need 2 chained. 3–5.5 V, 3–120 mA, 256-step global current gain, open/short/thermal detection. Same protocol family as the TLC5926, so prototype firmware should carry over.
+  - **TLC5926 (TI, 16-ch, HTSSOP-24 with thermal pad): candidate for production.** Same 256-step global gain and fault detection. Looser channel-to-channel accuracy (±6% max). Cheap, with good stock.
+  - **STP16CPC26 (ST, 16-ch): alternative or second source.** Better accuracy (±1% typ, ±3% max) and low dropout (~170 mV at 20 mA). Brightness only through OE PWM (no gain register). Comes in SO-24, which is easier to hand-solder.
+  - To check: how much headroom each driver's outputs need at the chosen peak current, and how OE timing interacts with bit-plane grayscale.
+- [ ] **Row (high-side) switching.** The driver chips only sink current, so rows (LED anodes) need a high-side switch. One row carries up to 16 × the column peak current (e.g. 16 × 20 mA = 320 mA), far beyond what a GPIO can supply.
+  - Likely: one P-channel MOSFET per row (logic-level, fully on at about −2.5 V gate-to-source, e.g. AO3401A-class SOT-23), with a gate pull-up to VLED.
+  - Row select: a 4-to-16 decoder (74HC154, or 2× 74HC138). It uses 4 GPIOs, its active-low outputs drive the P-FET gates directly, and it can only ever enable one row. Alternatives: a 74HC595 or direct GPIOs.
+  - Avoid source-driver arrays (UDN2981/MIC2981 style): their ~1.5–2 V drop is too much on a low-voltage rail.
+  - Ghosting: blank (OE high) → switch row → latch data → short dead time → unblank. The gate pull-up value affects how fast the FET turns off.
+- [ ] **Peak vs. average current and the voltage budget** (ties into the power budget and LED choice):
+  - At 1/16 multiplexing, each LED's average current ≈ peak ÷ 16, so the driver setting is a *peak* value (e.g. ~32 mA peak for a 2 mA-equivalent look).
+  - Battery draw does **not** divide by 16: one row is always on, so supply current ≈ number of lit pixels in the row × peak (worst case ~320 mA at 20 mA peak).
+  - Stuck-scan safety: if firmware hangs with a row on, its LEDs sit at peak continuously. Keep peak ≤ the LED's DC rating, and/or use a watchdog that blanks OE.
+  - VLED ≥ Vf at peak current + row FET drop + driver dropout. Red/amber fits a ~3.3 V rail easily; blue or white (Vf ~3.0–3.2 V) is marginal. Excess VLED is burned as heat in the linear driver.
 
 ### Spinner / input
 
